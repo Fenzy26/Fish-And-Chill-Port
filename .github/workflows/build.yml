@@ -63,7 +63,8 @@ jobs:
 
       - name: Pasang Kontrol Sentuh & Optimasi Ringan Galaxy A02
         run: |
-          # Kompres file WAV besar (>1MB) agar loading awal jauh lebih cepat di HP
+          # Instal ffmpeg & kompres file WAV besar (>1MB) agar loading awal lebih cepat di HP
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           find recovered/sound -type f -name "*.wav" -size +1M | while read -r wavfile; do
             ffmpeg -y -v error -i "$wavfile" -ac 1 -ar 22050 -sample_fmt s16 "${wavfile}.tmp.wav"
             mv "${wavfile}.tmp.wav" "$wavfile"
