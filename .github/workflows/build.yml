@@ -61,19 +61,154 @@ jobs:
 
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
-      - name: Aktifkan Kompresi Tekstur Mobile & Siapkan Preset Export
+      - name: Pasang Kontrol Sentuh & Optimasi Ringan Galaxy A02
         run: |
+          # Kompres file WAV besar (>1MB) agar loading awal jauh lebih cepat di HP
+          find recovered/sound -type f -name "*.wav" -size +1M | while read -r wavfile; do
+            ffmpeg -y -v error -i "$wavfile" -ac 1 -ar 22050 -sample_fmt s16 "${wavfile}.tmp.wav"
+            mv "${wavfile}.tmp.wav" "$wavfile"
+          done
+
           python3 - << 'PY'
           from pathlib import Path
 
+          # 1. Buat script Autoload TouchControls.gd
+          touch_script = """extends CanvasLayer
+
+          var ui: Control
+          var touches := {}
+          var active_actions := {
+          \t"move_up": false,
+          \t"move_down": false,
+          \t"move_left": false,
+          \t"move_right": false,
+          \t"gancho": false
+          }
+
+          var rects := {
+          \t"move_up": Rect2(44, 158, 32, 32),
+          \t"move_down": Rect2(44, 226, 32, 32),
+          \t"move_left": Rect2(10, 192, 32, 32),
+          \t"move_right": Rect2(78, 192, 32, 32),
+          \t"gancho": Rect2(404, 192, 58, 58),
+          \t"ESC": Rect2(442, 8, 28, 22)
+          }
+
+          func _ready():
+          \tlayer = 100
+          \tprocess_mode = Node.PROCESS_MODE_ALWAYS
+          \tui = Control.new()
+          \tui.set_anchors_preset(Control.PRESET_FULL_RECT)
+          \tui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+          \tui.draw.connect(_on_draw)
+          \tadd_child(ui)
+
+          func _process(_delta):
+          \tui.queue_redraw()
+
+          func _in_gameplay() -> bool:
+          \tvar cs = get_tree().current_scene
+          \tif cs == null:
+          \t\treturn false
+          \tvar sname = cs.name.to_lower()
+          \tif "menu" in sname or "end" in sname:
+          \t\treturn false
+          \treturn is_instance_valid(Global.player)
+
+          func _input(event):
+          \tif not (event is InputEventScreenTouch or event is InputEventScreenDrag):
+          \t\treturn
+          \tvar local_ev = ui.make_input_local(event)
+          \tvar pos: Vector2 = local_ev.position
+          \tvar idx: int = event.index
+
+          \tif event is InputEventScreenTouch:
+          \t\tif event.pressed:
+          \t\t\tif rects["ESC"].has_point(pos) and _in_gameplay():
+          \t\t\t\tInput.action_press("ESC")
+          \t\t\t\tInput.action_release("ESC")
+          \t\t\t\treturn
+          \t\t\ttouches[idx] = pos
+          \t\telse:
+          \t\t\ttouches.erase(idx)
+          \telif event is InputEventScreenDrag:
+          \t\tif touches.has(idx):
+          \t\t\ttouches[idx] = pos
+
+          \t_update_actions()
+
+          func _update_actions():
+          \tvar next_state := {
+          \t\t"move_up": false,
+          \t\t"move_down": false,
+          \t\t"move_left": false,
+          \t\t"move_right": false,
+          \t\t"gancho": false
+          \t}
+          \tif _in_gameplay() and not get_tree().paused:
+          \t\tfor p in touches.values():
+          \t\t\tfor act in next_state.keys():
+          \t\t\t\tvar r: Rect2 = rects[act].grow(4.0)
+          \t\t\t\tif r.has_point(p):
+          \t\t\t\t\tnext_state[act] = true
+
+          \tfor act in next_state.keys():
+          \t\tif next_state[act] and not active_actions[act]:
+          \t\t\tInput.action_press(act)
+          \t\telif not next_state[act] and active_actions[act]:
+          \t\t\tInput.action_release(act)
+          \t\tactive_actions[act] = next_state[act]
+
+          func _on_draw():
+          \tif not _in_gameplay():
+          \t\treturn
+          \tvar font = ThemeDB.fallback_font
+          \t# Tombol Pause di kanan atas
+          \tvar rp: Rect2 = rects["ESC"]
+          \tui.draw_rect(rp, Color(0.1, 0.1, 0.1, 0.45), true)
+          \tui.draw_rect(rp, Color(1, 1, 1, 0.7), false, 1.0)
+          \tui.draw_string(font, rp.position + Vector2(9, 15), "||", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1, 1, 1, 0.9))
+
+          \tif get_tree().paused:
+          \t\treturn
+
+          \tvar labels := {
+          \t\t"move_up": "^",
+          \t\t"move_down": "v",
+          \t\t"move_left": "<",
+          \t\t"move_right": ">",
+          \t\t"gancho": "HOOK"
+          \t}
+          \tfor act in labels.keys():
+          \t\tvar r: Rect2 = rects[act]
+          \t\tvar pressed: bool = active_actions[act]
+          \t\tvar bg = Color(1, 1, 1, 0.42) if pressed else Color(0.1, 0.1, 0.1, 0.35)
+          \t\tvar border = Color(1, 1, 1, 0.9) if pressed else Color(1, 1, 1, 0.55)
+          \t\tui.draw_rect(r, bg, true)
+          \t\tui.draw_rect(r, border, false, 1.5)
+          \t\tvar offset = Vector2(11, 21) if act != "gancho" else Vector2(11, 34)
+          \t\tvar fsize = 13 if act != "gancho" else 12
+          \t\tui.draw_string(font, r.position + offset, labels[act], HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(1, 1, 1, 0.95))
+          """
+          Path("recovered/scripts/TouchControls.gd").write_text(touch_script, encoding="utf-8")
+
+          # 2. Daftarkan TouchControls di project.godot & pakai gl_compatibility
           p = Path("recovered/project.godot")
           text = p.read_text(encoding="utf-8")
-          if "textures/vram_compression/import_etc2_astc=" in text:
-              text = text.replace("textures/vram_compression/import_etc2_astc=false", "textures/vram_compression/import_etc2_astc=true")
-          elif "[rendering]" in text:
-              text = text.replace("[rendering]", "[rendering]\n\ntextures/vram_compression/import_etc2_astc=true", 1)
-          else:
-              text += "\n[rendering]\n\ntextures/vram_compression/import_etc2_astc=true\n"
+          text = text.replace('config/features=PackedStringArray("4.2", "Forward Plus")', 'config/features=PackedStringArray("4.2", "GL Compatibility")')
+
+          if 'TouchControls=' not in text:
+              text = text.replace(
+                  'SceneTransition="*res://escenas/UI/scene_transition.tscn"',
+                  'SceneTransition="*res://escenas/UI/scene_transition.tscn"\nTouchControls="*res://scripts/TouchControls.gd"'
+              )
+
+          if "[rendering]" in text:
+              text = text.replace(
+                  "[rendering]",
+                  '[rendering]\n\nrenderer/rendering_method="gl_compatibility"\nrenderer/rendering_method.mobile="gl_compatibility"',
+                  1
+              )
           p.write_text(text, encoding="utf-8")
           PY
 
