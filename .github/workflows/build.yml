@@ -39,7 +39,7 @@ jobs:
       - name: Deteksi Versi Godot & Unduh Engine
         run: |
           RAW_VER=$(grep -oE "(Detected Engine Version:|Godot) [0-9]+\.[0-9]+(\.[0-9]+)?" recover.log | head -n 1 | grep -oE "[0-9]+\.[0-9]+(\.[0-9]+)?")
-          if [ -z "$RAW_VER" ]; then RAW_VER="4.3"; fi
+          if [ -z "$RAW_VER" ]; then RAW_VER="4.2.1"; fi
           CLEAN_VER=$(echo "$RAW_VER" | sed -E 's/^([0-9]+\.[0-9]+)\.0$/\1/')
           GODOT_VERSION="${CLEAN_VER}-stable"
           TEMPLATE_VERSION="${GODOT_VERSION/-/.}"
@@ -61,20 +61,45 @@ jobs:
 
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
-      - name: Siapkan Preset Export (32-bit & 64-bit + Web)
+      - name: Aktifkan Kompresi Tekstur Mobile & Siapkan Preset Export
         run: |
+          python3 - << 'PY'
+          from pathlib import Path
+
+          p = Path("recovered/project.godot")
+          text = p.read_text(encoding="utf-8")
+          if "textures/vram_compression/import_etc2_astc=" in text:
+              text = text.replace("textures/vram_compression/import_etc2_astc=false", "textures/vram_compression/import_etc2_astc=true")
+          elif "[rendering]" in text:
+              text = text.replace("[rendering]", "[rendering]\n\ntextures/vram_compression/import_etc2_astc=true", 1)
+          else:
+              text += "\n[rendering]\n\ntextures/vram_compression/import_etc2_astc=true\n"
+          p.write_text(text, encoding="utf-8")
+          PY
+
+          KEYSTORE_PATH="$GITHUB_WORKSPACE/debug.keystore"
           printf '%s\n' \
             '[preset.0]' \
             'name="Android"' \
             'platform="Android"' \
             'runnable=true' \
             'dedicated_server=false' \
+            'custom_features=""' \
             'export_filter="all_resources"' \
+            'include_filter=""' \
+            'exclude_filter=""' \
             'export_path="build/android/HookAndChill.apk"' \
+            'encryption_include_filters=""' \
+            'encryption_exclude_filters=""' \
+            'encrypt_pck=false' \
+            'encrypt_directory=false' \
             '' \
             '[preset.0.options]' \
             'architectures/armeabi-v7a=true' \
             'architectures/arm64-v8a=true' \
+            "keystore/debug=\"${KEYSTORE_PATH}\"" \
+            'keystore/debug_user="androiddebugkey"' \
+            'keystore/debug_password="android"' \
             'package/unique_name="com.port.hookandchill"' \
             'package/name="Hook and Chill"' \
             'version/code=1' \
@@ -85,17 +110,24 @@ jobs:
             'platform="Web"' \
             'runnable=true' \
             'dedicated_server=false' \
+            'custom_features=""' \
             'export_filter="all_resources"' \
+            'include_filter=""' \
+            'exclude_filter=""' \
             'export_path="build/web/index.html"' \
+            'encryption_include_filters=""' \
+            'encryption_exclude_filters=""' \
+            'encrypt_pck=false' \
+            'encrypt_directory=false' \
             '' \
             '[preset.1.options]' \
+            'variant/extensions_support=false' \
             'vram_texture_compression/for_desktop=true' \
             'vram_texture_compression/for_mobile=true' \
             > recovered/export_presets.cfg
 
-      - name: Import Aset & Buat Debug Keystore
+      - name: Buat Debug Keystore & Import Aset Proyek
         run: |
-          godot --headless --path recovered --editor --quit || true
           keytool -genkeypair -v \
             -keystore "$GITHUB_WORKSPACE/debug.keystore" \
             -alias androiddebugkey \
@@ -104,22 +136,30 @@ jobs:
             -dname "CN=Android Debug,O=Android,C=US" \
             -deststoretype pkcs12
 
+          godot --headless --path recovered --editor --quit || true
+
+          mkdir -p "$HOME/.config/godot"
+          printf '%s\n' \
+            "export/android/debug_keystore = \"$GITHUB_WORKSPACE/debug.keystore\"" \
+            'export/android/debug_keystore_user = "androiddebugkey"' \
+            'export/android/debug_keystore_pass = "android"' \
+            >> "$HOME/.config/godot/editor_settings-4.tres"
+
       - name: Export ke Android APK & HTML5 Web
-        env:
-          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ github.workspace }}/debug.keystore
-          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
-          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
         run: |
           mkdir -p recovered/build/android recovered/build/web
           godot --headless --path recovered --export-debug "Android" "build/android/HookAndChill.apk"
           godot --headless --path recovered --export-release "Web" "build/web/index.html"
+          test -f "recovered/build/android/HookAndChill.apk"
+          test -f "recovered/build/web/index.html"
 
       - name: Simpan Source Code Hasil Bongkaran
         uses: actions/upload-artifact@v4
         with:
           name: 1-source-code-proyek-godot
-          path: recovered/
-          exclude: recovered/build/**
+          path: |
+            recovered/
+            !recovered/build/**
 
       - name: Simpan Hasil Android APK
         uses: actions/upload-artifact@v4
