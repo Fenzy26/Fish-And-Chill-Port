@@ -1,0 +1,134 @@
+name: Decompile PCK & Build Android (32/64-bit) + Web
+
+on:
+  push:
+    branches: [ main, master ]
+  release:
+    types: [ published ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  recover-and-build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ambil File .pck dari GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f "Hook and Chill.pck" ]; then
+            gh release download --pattern "*.pck" --output "Hook and Chill.pck"
+          fi
+          ls -lh "Hook and Chill.pck"
+
+      - name: Unduh GDRE Tools & Bongkar File .pck
+        run: |
+          GDRE_URL=$(curl -s https://api.github.com/repos/GDRETools/gdsdecomp/releases/latest | grep -oE "https://[^\"]+linux\.zip" | head -n 1)
+          wget -q "$GDRE_URL" -O gdre.zip
+          unzip -q gdre.zip -d gdre
+          chmod +x gdre/gdre_tools.x86_64
+
+          ./gdre/gdre_tools.x86_64 --headless --recover="Hook and Chill.pck" --output="./recovered" | tee recover.log
+
+      - name: Deteksi Versi Godot & Unduh Engine
+        run: |
+          RAW_VER=$(grep -oE "(Detected Engine Version:|Godot) [0-9]+\.[0-9]+(\.[0-9]+)?" recover.log | head -n 1 | grep -oE "[0-9]+\.[0-9]+(\.[0-9]+)?")
+          if [ -z "$RAW_VER" ]; then RAW_VER="4.3"; fi
+          CLEAN_VER=$(echo "$RAW_VER" | sed -E 's/^([0-9]+\.[0-9]+)\.0$/\1/')
+          GODOT_VERSION="${CLEAN_VER}-stable"
+          TEMPLATE_VERSION="${GODOT_VERSION/-/.}"
+
+          echo "Versi Godot terdeteksi: $GODOT_VERSION"
+          mkdir -p "$HOME/.local/bin"
+
+          wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -O godot.zip
+          unzip -q godot.zip
+          mv "Godot_v${GODOT_VERSION}_linux.x86_64" "$HOME/.local/bin/godot"
+          chmod +x "$HOME/.local/bin/godot"
+          rm godot.zip
+
+          wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz" -O templates.tpz
+          mkdir -p "$HOME/.local/share/godot/export_templates/${TEMPLATE_VERSION}"
+          unzip -q templates.tpz
+          mv templates/* "$HOME/.local/share/godot/export_templates/${TEMPLATE_VERSION}/"
+          rm -rf templates templates.tpz
+
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Siapkan Preset Export (32-bit & 64-bit + Web)
+        run: |
+          printf '%s\n' \
+            '[preset.0]' \
+            'name="Android"' \
+            'platform="Android"' \
+            'runnable=true' \
+            'dedicated_server=false' \
+            'export_filter="all_resources"' \
+            'export_path="build/android/HookAndChill.apk"' \
+            '' \
+            '[preset.0.options]' \
+            'architectures/armeabi-v7a=true' \
+            'architectures/arm64-v8a=true' \
+            'package/unique_name="com.port.hookandchill"' \
+            'package/name="Hook and Chill"' \
+            'version/code=1' \
+            'version/name="1.0.0"' \
+            '' \
+            '[preset.1]' \
+            'name="Web"' \
+            'platform="Web"' \
+            'runnable=true' \
+            'dedicated_server=false' \
+            'export_filter="all_resources"' \
+            'export_path="build/web/index.html"' \
+            '' \
+            '[preset.1.options]' \
+            'vram_texture_compression/for_desktop=true' \
+            'vram_texture_compression/for_mobile=true' \
+            > recovered/export_presets.cfg
+
+      - name: Import Aset & Buat Debug Keystore
+        run: |
+          godot --headless --path recovered --editor --quit || true
+          keytool -genkeypair -v \
+            -keystore "$GITHUB_WORKSPACE/debug.keystore" \
+            -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass android -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -deststoretype pkcs12
+
+      - name: Export ke Android APK & HTML5 Web
+        env:
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ github.workspace }}/debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+        run: |
+          mkdir -p recovered/build/android recovered/build/web
+          godot --headless --path recovered --export-debug "Android" "build/android/HookAndChill.apk"
+          godot --headless --path recovered --export-release "Web" "build/web/index.html"
+
+      - name: Simpan Source Code Hasil Bongkaran
+        uses: actions/upload-artifact@v4
+        with:
+          name: 1-source-code-proyek-godot
+          path: recovered/
+          exclude: recovered/build/**
+
+      - name: Simpan Hasil Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: 2-hook-and-chill-android-apk
+          path: recovered/build/android/HookAndChill.apk
+
+      - name: Simpan Hasil HTML5 Web
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3-hook-and-chill-html5-web
+          path: recovered/build/web/
