@@ -210,7 +210,6 @@ jobs:
 
           p = Path("recovered/project.godot")
           text = p.read_text(encoding="utf-8")
-          text = text.replace('config/features=PackedStringArray("4.2", "Forward Plus")', 'config/features=PackedStringArray("4.2", "GL Compatibility")')
 
           if 'TouchControls=' not in text:
               text = text.replace(
@@ -218,12 +217,14 @@ jobs:
                   'SceneTransition="*res://escenas/UI/scene_transition.tscn"\nTouchControls="*res://scripts/TouchControls.gd"'
               )
 
-          if "[rendering]" in text:
-              text = text.replace(
-                  "[rendering]",
-                  '[rendering]\n\nrenderer/rendering_method="gl_compatibility"\nrenderer/rendering_method.mobile="gl_compatibility"',
-                  1
-              )
+          render_opts = 'textures/vram_compression/import_etc2_astc=true\nrenderer/rendering_method.mobile="gl_compatibility"'
+          if "textures/vram_compression/import_etc2_astc=" in text:
+              text = text.replace("textures/vram_compression/import_etc2_astc=false", "textures/vram_compression/import_etc2_astc=true")
+          elif "[rendering]" in text:
+              text = text.replace("[rendering]", f"[rendering]\n\n{render_opts}", 1)
+          else:
+              text += f"\n[rendering]\n\n{render_opts}\n"
+
           p.write_text(text, encoding="utf-8")
           PY
 
