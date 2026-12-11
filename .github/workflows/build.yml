@@ -28,13 +28,17 @@ jobs:
           ls -lh "Hook and Chill.pck"
 
       - name: Unduh GDRE Tools & Bongkar File .pck
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          GDRE_URL=$(curl -s https://api.github.com/repos/GDRETools/gdsdecomp/releases/latest | grep -oE "https://[^\"]+linux\.zip" | head -n 1)
-          wget -q "$GDRE_URL" -O gdre.zip
+          GDRE_URL=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/GDRETools/gdsdecomp/releases/latest | grep -oE 'https://[^"]+linux\.zip' | head -n 1)
+          echo "Downloading GDRE from: $GDRE_URL"
+          wget -nv "$GDRE_URL" -O gdre.zip
           unzip -q gdre.zip -d gdre
-          chmod +x gdre/gdre_tools.x86_64
+          GDRE_BIN=$(find gdre -type f -name "gdre_tools*" | head -n 1)
+          chmod +x "$GDRE_BIN"
 
-          ./gdre/gdre_tools.x86_64 --headless --recover="Hook and Chill.pck" --output="./recovered" | tee recover.log
+          "$GDRE_BIN" --headless --recover="Hook and Chill.pck" --output="./recovered" | tee recover.log
 
       - name: Deteksi Versi Godot & Unduh Engine
         run: |
@@ -47,13 +51,13 @@ jobs:
           echo "Versi Godot terdeteksi: $GODOT_VERSION"
           mkdir -p "$HOME/.local/bin"
 
-          wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -O godot.zip
+          wget -nv "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -O godot.zip
           unzip -q godot.zip
           mv "Godot_v${GODOT_VERSION}_linux.x86_64" "$HOME/.local/bin/godot"
           chmod +x "$HOME/.local/bin/godot"
           rm godot.zip
 
-          wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz" -O templates.tpz
+          wget -nv "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz" -O templates.tpz
           mkdir -p "$HOME/.local/share/godot/export_templates/${TEMPLATE_VERSION}"
           unzip -q templates.tpz
           mv templates/* "$HOME/.local/share/godot/export_templates/${TEMPLATE_VERSION}/"
@@ -61,139 +65,149 @@ jobs:
 
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
-      - name: Pasang Kontrol Sentuh & Optimasi Ringan Galaxy A02
+      - name: Kompres Audio WAV Besar (Percepat Loading HP)
         run: |
-          # Instal ffmpeg & kompres file WAV besar (>1MB) agar loading awal lebih cepat di HP
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-          find recovered/sound -type f -name "*.wav" -size +1M | while read -r wavfile; do
-            ffmpeg -y -v error -i "$wavfile" -ac 1 -ar 22050 -sample_fmt s16 "${wavfile}.tmp.wav"
-            mv "${wavfile}.tmp.wav" "$wavfile"
-          done
+          sudo apt-get update -qq || true
+          sudo apt-get install -y -qq ffmpeg
+          if command -v ffmpeg >/dev/null 2>&1; then
+            find recovered/sound -type f -name "*.wav" -size +1M | while read -r wavfile; do
+              ffmpeg -y -v error -i "$wavfile" -ac 1 -ar 22050 -sample_fmt s16 "${wavfile}.tmp.wav"
+              mv "${wavfile}.tmp.wav" "$wavfile"
+            done
+          fi
 
-          python3 - << 'PY'
-          from pathlib import Path
-
-          # 1. Buat script Autoload TouchControls.gd
-          touch_script = """extends CanvasLayer
+      - name: Buat Script Kontrol Sentuh (TouchControls.gd)
+        run: |
+          cat << 'EOF' > recovered/scripts/TouchControls.gd
+          extends CanvasLayer
 
           var ui: Control
           var touches := {}
           var active_actions := {
-          \t"move_up": false,
-          \t"move_down": false,
-          \t"move_left": false,
-          \t"move_right": false,
-          \t"gancho": false
-          }
-
-          var rects := {
-          \t"move_up": Rect2(44, 158, 32, 32),
-          \t"move_down": Rect2(44, 226, 32, 32),
-          \t"move_left": Rect2(10, 192, 32, 32),
-          \t"move_right": Rect2(78, 192, 32, 32),
-          \t"gancho": Rect2(404, 192, 58, 58),
-          \t"ESC": Rect2(442, 8, 28, 22)
+          	"move_up": false,
+          	"move_down": false,
+          	"move_left": false,
+          	"move_right": false,
+          	"gancho": false,
+          	"ESC": false
           }
 
           func _ready():
-          \tlayer = 100
-          \tprocess_mode = Node.PROCESS_MODE_ALWAYS
-          \tui = Control.new()
-          \tui.set_anchors_preset(Control.PRESET_FULL_RECT)
-          \tui.mouse_filter = Control.MOUSE_FILTER_IGNORE
-          \tui.draw.connect(_on_draw)
-          \tadd_child(ui)
+          	layer = 100
+          	process_mode = Node.PROCESS_MODE_ALWAYS
+          	ui = Control.new()
+          	ui.set_anchors_preset(Control.PRESET_FULL_RECT)
+          	ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+          	ui.draw.connect(_on_draw)
+          	add_child(ui)
 
           func _process(_delta):
-          \tui.queue_redraw()
+          	ui.queue_redraw()
+
+          func _get_rects() -> Dictionary:
+          	var w: float = max(ui.size.x, 480.0)
+          	var h: float = max(ui.size.y, 270.0)
+          	return {
+          		"move_up": Rect2(46, h - 114, 34, 34),
+          		"move_down": Rect2(46, h - 46, 34, 34),
+          		"move_left": Rect2(12, h - 80, 34, 34),
+          		"move_right": Rect2(80, h - 80, 34, 34),
+          		"gancho": Rect2(w - 76, h - 76, 62, 62),
+          		"ESC": Rect2(w - 38, 10, 28, 22)
+          	}
 
           func _in_gameplay() -> bool:
-          \tvar cs = get_tree().current_scene
-          \tif cs == null:
-          \t\treturn false
-          \tvar sname = cs.name.to_lower()
-          \tif "menu" in sname or "end" in sname:
-          \t\treturn false
-          \treturn is_instance_valid(Global.player)
+          	var cs = get_tree().current_scene
+          	if cs == null:
+          		return false
+          	var sname = cs.name.to_lower()
+          	if "menu" in sname or "end" in sname:
+          		return false
+          	return is_instance_valid(Global.player)
 
           func _input(event):
-          \tif not (event is InputEventScreenTouch or event is InputEventScreenDrag):
-          \t\treturn
-          \tvar local_ev = ui.make_input_local(event)
-          \tvar pos: Vector2 = local_ev.position
-          \tvar idx: int = event.index
+          	if not (event is InputEventScreenTouch or event is InputEventScreenDrag):
+          		return
+          	var local_ev = ui.make_input_local(event)
+          	var pos: Vector2 = local_ev.position
+          	var idx: int = event.index
 
-          \tif event is InputEventScreenTouch:
-          \t\tif event.pressed:
-          \t\t\tif rects["ESC"].has_point(pos) and _in_gameplay():
-          \t\t\t\tInput.action_press("ESC")
-          \t\t\t\tInput.action_release("ESC")
-          \t\t\t\treturn
-          \t\t\ttouches[idx] = pos
-          \t\telse:
-          \t\t\ttouches.erase(idx)
-          \telif event is InputEventScreenDrag:
-          \t\tif touches.has(idx):
-          \t\t\ttouches[idx] = pos
+          	if event is InputEventScreenTouch:
+          		if event.pressed:
+          			touches[idx] = pos
+          		else:
+          			touches.erase(idx)
+          	elif event is InputEventScreenDrag:
+          		if touches.has(idx):
+          			touches[idx] = pos
 
-          \t_update_actions()
+          	_update_actions()
 
           func _update_actions():
-          \tvar next_state := {
-          \t\t"move_up": false,
-          \t\t"move_down": false,
-          \t\t"move_left": false,
-          \t\t"move_right": false,
-          \t\t"gancho": false
-          \t}
-          \tif _in_gameplay() and not get_tree().paused:
-          \t\tfor p in touches.values():
-          \t\t\tfor act in next_state.keys():
-          \t\t\t\tvar r: Rect2 = rects[act].grow(4.0)
-          \t\t\t\tif r.has_point(p):
-          \t\t\t\t\tnext_state[act] = true
+          	var next_state := {
+          		"move_up": false,
+          		"move_down": false,
+          		"move_left": false,
+          		"move_right": false,
+          		"gancho": false,
+          		"ESC": false
+          	}
+          	if _in_gameplay():
+          		var rects := _get_rects()
+          		for p in touches.values():
+          			if rects["ESC"].grow(4.0).has_point(p):
+          				next_state["ESC"] = true
+          			if not get_tree().paused:
+          				for act in ["move_up", "move_down", "move_left", "move_right", "gancho"]:
+          					if rects[act].grow(4.0).has_point(p):
+          						next_state[act] = true
 
-          \tfor act in next_state.keys():
-          \t\tif next_state[act] and not active_actions[act]:
-          \t\t\tInput.action_press(act)
-          \t\telif not next_state[act] and active_actions[act]:
-          \t\t\tInput.action_release(act)
-          \t\tactive_actions[act] = next_state[act]
+          	for act in next_state.keys():
+          		if next_state[act] and not active_actions[act]:
+          			Input.action_press(act)
+          		elif not next_state[act] and active_actions[act]:
+          			Input.action_release(act)
+          		active_actions[act] = next_state[act]
 
           func _on_draw():
-          \tif not _in_gameplay():
-          \t\treturn
-          \tvar font = ThemeDB.fallback_font
-          \t# Tombol Pause di kanan atas
-          \tvar rp: Rect2 = rects["ESC"]
-          \tui.draw_rect(rp, Color(0.1, 0.1, 0.1, 0.45), true)
-          \tui.draw_rect(rp, Color(1, 1, 1, 0.7), false, 1.0)
-          \tui.draw_string(font, rp.position + Vector2(9, 15), "||", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1, 1, 1, 0.9))
+          	if not _in_gameplay():
+          		return
+          	var font = ThemeDB.fallback_font
+          	var rects := _get_rects()
 
-          \tif get_tree().paused:
-          \t\treturn
+          	var rp: Rect2 = rects["ESC"]
+          	ui.draw_rect(rp, Color(0.1, 0.1, 0.1, 0.45), true)
+          	ui.draw_rect(rp, Color(1, 1, 1, 0.75), false, 1.0)
+          	ui.draw_string(font, rp.position + Vector2(9, 15), "||", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1, 1, 1, 0.9))
 
-          \tvar labels := {
-          \t\t"move_up": "^",
-          \t\t"move_down": "v",
-          \t\t"move_left": "<",
-          \t\t"move_right": ">",
-          \t\t"gancho": "HOOK"
-          \t}
-          \tfor act in labels.keys():
-          \t\tvar r: Rect2 = rects[act]
-          \t\tvar pressed: bool = active_actions[act]
-          \t\tvar bg = Color(1, 1, 1, 0.42) if pressed else Color(0.1, 0.1, 0.1, 0.35)
-          \t\tvar border = Color(1, 1, 1, 0.9) if pressed else Color(1, 1, 1, 0.55)
-          \t\tui.draw_rect(r, bg, true)
-          \t\tui.draw_rect(r, border, false, 1.5)
-          \t\tvar offset = Vector2(11, 21) if act != "gancho" else Vector2(11, 34)
-          \t\tvar fsize = 13 if act != "gancho" else 12
-          \t\tui.draw_string(font, r.position + offset, labels[act], HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(1, 1, 1, 0.95))
-          """
-          Path("recovered/scripts/TouchControls.gd").write_text(touch_script, encoding="utf-8")
+          	if get_tree().paused:
+          		return
 
-          # 2. Daftarkan TouchControls di project.godot & pakai gl_compatibility
+          	var labels := {
+          		"move_up": "^",
+          		"move_down": "v",
+          		"move_left": "<",
+          		"move_right": ">",
+          		"gancho": "HOOK"
+          	}
+          	for act in labels.keys():
+          		var r: Rect2 = rects[act]
+          		var pressed: bool = active_actions[act]
+          		var bg = Color(1, 1, 1, 0.42) if pressed else Color(0.1, 0.1, 0.1, 0.35)
+          		var border = Color(1, 1, 1, 0.95) if pressed else Color(1, 1, 1, 0.55)
+          		ui.draw_rect(r, bg, true)
+          		ui.draw_rect(r, border, false, 1.5)
+          		var offset = Vector2(12, 22) if act != "gancho" else Vector2(13, 36)
+          		var fsize = 13 if act != "gancho" else 12
+          		ui.draw_string(font, r.position + offset, labels[act], HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(1, 1, 1, 0.95))
+          EOF
+          sed -i 's/^          //' recovered/scripts/TouchControls.gd
+
+      - name: Konfigurasi project.godot & Preset Export
+        run: |
+          python3 - << 'PY'
+          from pathlib import Path
+
           p = Path("recovered/project.godot")
           text = p.read_text(encoding="utf-8")
           text = text.replace('config/features=PackedStringArray("4.2", "Forward Plus")', 'config/features=PackedStringArray("4.2", "GL Compatibility")')
